@@ -1,5 +1,6 @@
 # Edgegap Distributed Relay
 
+![Edgegap Distributed Relay](docs/images/card.jpg)
 
 The Edgegap Distributed Relay helps connect player hosted games.
 
@@ -11,6 +12,42 @@ Feel free to share implementations for other engines & netcodes by opening pull 
 If you have trouble integrating the relay manually, please reach out or check one of the default integrations.
 
 Fear not, this is very easy to implement!
+
+---
+
+## Set up with the API
+
+The relay tokens come from relay sessions. Your backend (a lobby service, matchmaker or allocator) creates a session over the Edgegap API, and the host and each client receive the tokens and the relay address from it.
+
+Relay endpoints authenticate with the token of a **relay profile** on your organization (the dashboard's Relays page creates it; the Edgegap docs have the steps), sent as `Authorization: token <relay profile token>`. Keep it on your backend, never in the game.
+
+```bash
+export EDGEGAP_RELAY_TOKEN="token <relay profile token>"
+API=https://api.edgegap.com
+
+# 1. Host: create the session from the host's public IP.
+SESSION=$(curl -s -X POST $API/v1/relays/sessions \
+  -H "Authorization: $EDGEGAP_RELAY_TOKEN" -H "Content-Type: application/json" \
+  -d '{"users":[{"ip":"<host public IP>"}]}')
+SESSION_ID=$(echo "$SESSION" | jq -r .session_id)
+
+# 2. Poll until "ready": true. The response holds the relay address, the server port
+#    and client port, the session token and the host's user token.
+curl -s $API/v1/relays/sessions/$SESSION_ID -H "Authorization: $EDGEGAP_RELAY_TOKEN"
+
+# 3. Each joining player: authorize their public IP, receive their user token.
+curl -s -X POST "$API/v1/relays/sessions:authorize-user" \
+  -H "Authorization: $EDGEGAP_RELAY_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"session_id\":\"$SESSION_ID\",\"user_ip\":\"<player public IP>\"}"
+
+# 4. Remove one player (optional), then delete the session when the match ends.
+curl -s -X POST "$API/v1/relays/sessions:revoke-user" \
+  -H "Authorization: $EDGEGAP_RELAY_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"session_id\":\"$SESSION_ID\",\"authorization_token\":<user token>}"
+curl -s -X DELETE $API/v1/relays/sessions/$SESSION_ID -H "Authorization: $EDGEGAP_RELAY_TOKEN"
+```
+
+The host connects to the relay's **server** port and clients to the **client** port, each sending the `sessionAuthorizationToken` and their own `userAuthorizationToken` in every message as described below. `GET /v1/relays/sessions` lists open sessions, which is handy for cleanup.
 
 ---
 
@@ -124,6 +161,7 @@ The game server & clients will get this after the match is made / lobby is start
 // from matchmaking / lobby
 uint sessionAuthorizationToken;
 uint userAuthorizationToken;
+```
 
 The ids will be serialized in **little endian** byte order.
 
